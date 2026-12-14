@@ -204,40 +204,45 @@ class LoadError extends Error {
 }
 
 /**
- * What a visitor sees for each failure kind, and the Sentry level of the event. A failed connection and a mistyped
- * article link are not faults of the site, so they report as warnings.
+ * What a visitor sees for each failure kind, whether Sentry gets the event, and its Sentry level when reported.
+ * Mistyped article links report as warnings, while incomplete requests are visitor-side failures that stay out of
+ * Sentry.
  */
 const ERROR_DETAILS = {
 	network: {
-		level: "warning",
+		report: false,
 		message: "We could not reach Small Dev Talk. Check your internet connection, then refresh the page.",
 	},
 	http: {
 		level: "error",
+		report: true,
 		message: "Small Dev Talk could not load this content right now. Please try again in a few minutes.",
 	},
 	parse: {
 		level: "error",
+		report: true,
 		message:
 			"This content could not be displayed. Refresh the page, and if the problem continues, report it on the project's GitHub issues.",
 	},
 	missing: {
 		level: "warning",
+		report: true,
 		message: "We could not find that article. Check the link, or go back to the home page.",
 	},
 	unknown: {
 		level: "error",
+		report: true,
 		message: "Something went wrong while loading this page. Refresh the page or try again later.",
 	},
 };
 
 /**
- * Look up the visitor message and Sentry level of a failure kind.
+ * Look up the visitor message, whether Sentry gets the event, and its Sentry level for a failure kind.
  * @param {string} [kind] A `LoadError` kind.
- * @returns {{level: string, message: string}} The details of the kind, or of an unknown failure.
+ * @returns {{level?: string, report: boolean, message: string}} The details of the kind, or of an unknown failure.
  */
 function errorDetailsFor(kind) {
-	return ERROR_DETAILS[kind] || ERROR_DETAILS.unknown;
+	return Object.hasOwn(ERROR_DETAILS, kind) ? ERROR_DETAILS[kind] : ERROR_DETAILS.unknown;
 }
 
 /**
@@ -296,12 +301,12 @@ async function fetchResource(url, resource, readBody, { article } = {}) {
 const reportedErrors = new WeakSet();
 
 /**
- * Log an error with its context and report it to Sentry, once per error object.
+ * Log an error with its context and, when its kind is reported, send it to Sentry, once per error object.
  * @param {*} error The failure. A value that is not an Error is wrapped in one.
  * @param {object} [context] Where the failure happened. The error's own operation and article win over these.
  * @param {string} [context.operation] What the page was doing.
  * @param {string} [context.article] The key of the article being loaded.
- * @returns {Error} The error that was logged and reported.
+ * @returns {Error} The error that was logged.
  */
 function reportError(error, context = {}) {
 	const reported = toError(error);
@@ -328,11 +333,11 @@ function reportError(error, context = {}) {
 		timestamp: new Date().toISOString(),
 		error: reported,
 	});
-	reportToSentry(reported, {
-		level: errorDetailsFor(kind).level,
-		tags: { operation, kind },
-		extra: { article, url, status, page },
-	});
+	const { level, report } = errorDetailsFor(kind);
+
+	if (report) {
+		reportToSentry(reported, { level, tags: { operation, kind }, extra: { article, url, status, page } });
+	}
 
 	return reported;
 }

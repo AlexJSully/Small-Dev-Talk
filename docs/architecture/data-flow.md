@@ -60,8 +60,8 @@ flowchart TD
 
     subgraph Monitor["Error Tracking"]
         I1["Sentry monitors for<br/>fetch errors"]
-        I2["Site errors reported<br/>via reportError()"]
-        I3["Network errors reported<br/>with context"]
+        I2["Site errors logged<br/>via reportError()"]
+        I3["Non-network errors sent<br/>to Sentry with context"]
     end
 
     subgraph Display["Display to User"]
@@ -116,7 +116,7 @@ When [index.html](../../index.html) loads:
     - Sentry SDK, from the version-pinned `browser.sentry-cdn.com` bundle
 
 3. [index.js](../../src/scripts/index.js) runs `startThirdParties()` when it loads, which starts:
-    - `Sentry.init()` through `initializeSentry()`, run on `DOMContentLoaded` after the deferred SDK has executed, with the tracing and replay integrations and no console integration, so console output from browser extensions or injected scripts is not reported. The site reports its own errors through `reportError()` in [index.js](../../src/scripts/index.js), which `displayError()`, the page data and article data catch handlers, and the service worker catch handlers call. Each event carries a Sentry `level`, `operation` and `kind` tags, and the article, URL, HTTP status and page as extra data. An error reported before `Sentry.init()` has run is kept with its context, up to 20 of them, and `flushPendingSentryErrors()` sends them right after `Sentry.init()`
+    - `Sentry.init()` through `initializeSentry()`, run on `DOMContentLoaded` after the deferred SDK has executed, with the tracing and replay integrations and no console integration, so console output from browser extensions or injected scripts is not reported. The site handles its own errors through `reportError()` in [index.js](../../src/scripts/index.js), which `displayError()`, the page data and article data catch handlers, and the service worker catch handlers call; every kind except `network` is sent to Sentry. Each event carries a Sentry `level`, `operation` and `kind` tags, and the article, URL, HTTP status and page as extra data. An error reported before `Sentry.init()` has run is kept with its context, up to 20 of them, and `flushPendingSentryErrors()` sends them right after `Sentry.init()`
     - `Sentry.getCurrentScope()` with the `app-version` tag
     - Google Tag Manager, through `loadGoogleTagManager()`, and a canonical URL adjustment applied only on the `smalldevtalk.net` host, through `updateCanonicalLink()`
 
@@ -172,18 +172,18 @@ Each failed request is wrapped in a `LoadError` by `fetchResource()` in [index.j
 
 | Kind      | Meaning                                                              | Sentry level | Message shown to the visitor                                          |
 | --------- | -------------------------------------------------------------------- | ------------ | --------------------------------------------------------------------- |
-| `network` | The request, or the download of its body, did not complete           | warning      | Check the internet connection, then refresh the page                  |
+| `network` | The request, or the download of its body, did not complete           | not reported | Check the internet connection, then refresh the page                  |
 | `http`    | The server answered with an error status other than 404              | error        | The content cannot load now, try again in a few minutes               |
 | `parse`   | The JSON could not be parsed, or the article converted to empty HTML | error        | The content cannot be displayed, refresh, and report it if it repeats |
 | `missing` | The article is not in the article data, or the server answered 404   | warning      | The article was not found, check the link or go home                  |
 | (other)   | Any other failure                                                    | error        | Something went wrong, refresh or try again later                      |
 
-`displayError(error, context)` shows the message for the error's kind, so a visitor never sees a blank box or the technical text of the failure. `reportError()` logs one object to the console with the original error and its stack, the kind, the operation, the article, the URL, the HTTP status, the page and a timestamp, and reports the original error to Sentry with the level and tags above. It handles each error object once, so an error that passes through the data request handler and `start()` produces one console entry and one Sentry event.
+`displayError(error, context)` shows the message for the error's kind, so a visitor never sees a blank box or the technical text of the failure. `reportError()` logs one object to the console with the original error and its stack, the kind, the operation, the article, the URL, the HTTP status, the page and a timestamp, and sends non-network errors (`report: true` in `ERROR_DETAILS`) to Sentry with the level and tags above. It handles each error object once, so an error that passes through the data request handler and `start()` produces one console entry and at most one Sentry event.
 
 ```mermaid
 flowchart TD
     accTitle: Error handling flow
-    accDescr: A failed or invalid fetch, a parse error, or a missing article or article file becomes a LoadError with a kind. displayError passes it to reportError, which logs it to the console and reports it to Sentry once, then shows the message for the kind with a refresh button and lets the user return to the homepage.
+    accDescr: A failed or invalid fetch, a parse error, or a missing article or article file becomes a LoadError with a kind. displayError passes it to reportError, which logs it to the console once and reports non-network failures to Sentry, then shows the message for the kind with a refresh button and lets the user return to the homepage.
     A["Fetch article"] -->|Request fails or bad status| B["fetchResource<br/>LoadError: network or http"]
     A -->|Unreadable response| B2["fetchResource<br/>LoadError: parse"]
     A -->|Not in article data, or 404| B3["LoadError: missing"]
@@ -192,7 +192,7 @@ flowchart TD
     B --> D["displayError<br/>message for the kind"]
     B2 --> D
     B3 --> D
-    D --> E["reportError()<br/>console object and Sentry event, once"]
+    D --> E["reportError()<br/>console log once; Sentry event unless network"]
     E --> F["Show error UI<br/>with refresh button"]
     F --> G["User can return<br/>to homepage"]
 ```

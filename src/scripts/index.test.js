@@ -274,14 +274,43 @@ describe("ArticleFiller: displayError", () => {
 
 	test("logs and reports an error that passed through several handlers once", () => {
 		global.Sentry = { captureException: jest.fn(), getClient: () => ({}) };
-		const error = new LoadError("Failed to fetch article data: Network unavailable", { kind: "network" });
+		const error = new LoadError("Failed to fetch article data: 500 Internal Server Error", { kind: "http" });
 
 		reportError(error);
 		ArticleFiller.displayError(error, { operation: "initialize page" });
 
 		expect(console.error).toHaveBeenCalledTimes(1);
 		expect(global.Sentry.captureException).toHaveBeenCalledTimes(1);
+		expect(document.getElementById("articleBody").textContent).toContain("could not load this content");
+	});
+
+	test("logs a network failure and shows its message without reporting it to Sentry", () => {
+		global.Sentry = { captureException: jest.fn(), getClient: () => ({}) };
+		const error = new LoadError("Failed to fetch page data: Failed to fetch", { kind: "network" });
+
+		ArticleFiller.displayError(error);
+
+		expect(console.error).toHaveBeenCalledTimes(1);
+		expect(global.Sentry.captureException).not.toHaveBeenCalled();
 		expect(document.getElementById("articleBody").textContent).toContain("We could not reach Small Dev Talk");
+	});
+
+	test.each([
+		["http", "error", true],
+		["parse", "error", true],
+		["missing", "warning", true],
+		["unknown", "error", false],
+	])("reports a %s failure to Sentry at %s level", (kind, level, useKind) => {
+		// Sentry is a third-party SDK that sends events over the network.
+		global.Sentry = { captureException: jest.fn(), getClient: () => ({}) };
+		const error = new LoadError("failure", { kind: useKind ? kind : undefined, operation: "test operation" });
+
+		reportError(error);
+
+		expect(global.Sentry.captureException).toHaveBeenCalledWith(
+			error,
+			expect.objectContaining({ level, tags: { operation: "test operation", kind } }),
+		);
 	});
 
 	test("shows the error when the Sentry SDK did not load", () => {
@@ -579,7 +608,7 @@ describe("ArticleFiller.showView: an article", () => {
 		expect(html).not.toContain("404");
 	});
 
-	test("shows the network message, at warning level, when the connection drops during the article download", async () => {
+	test("shows the network message without reporting to Sentry when the connection drops during the article download", async () => {
 		global.fetch = jest
 			.fn()
 			.mockResolvedValue({ ok: true, text: () => Promise.reject(new TypeError("network error")) });
@@ -592,10 +621,7 @@ describe("ArticleFiller.showView: an article", () => {
 		const html = document.getElementById("articleBody").textContent;
 		expect(html).toContain("We could not reach Small Dev Talk.");
 		expect(html).not.toContain("This content could not be displayed.");
-		expect(global.Sentry.captureException.mock.calls[0][1]).toMatchObject({
-			level: "warning",
-			tags: { operation: "retrieve article", kind: "network" },
-		});
+		expect(global.Sentry.captureException).not.toHaveBeenCalled();
 	});
 
 	test("shows the network message and logs the article when the request does not complete", async () => {
@@ -733,7 +759,7 @@ describe("ArticleFiller.loadData", () => {
 		);
 	});
 
-	test("reports the failure to Sentry as a warning with its operation", async () => {
+	test("does not report a failed request to Sentry, since the visitor's connection is the cause", async () => {
 		const error = new Error("Network unavailable");
 		answerDataRequests(ARTICLE_DATA_URL, () => Promise.reject(error));
 		jest.spyOn(console, "error").mockImplementation(() => {});
@@ -742,14 +768,7 @@ describe("ArticleFiller.loadData", () => {
 
 		await expect(ArticleFiller.loadData()).rejects.toThrow("Network unavailable");
 
-		expect(global.Sentry.captureException).toHaveBeenCalledTimes(1);
-		expect(global.Sentry.captureException).toHaveBeenCalledWith(
-			expect.objectContaining({ cause: error }),
-			expect.objectContaining({
-				level: "warning",
-				tags: { operation: "retrieve article data", kind: "network" },
-			}),
-		);
+		expect(global.Sentry.captureException).not.toHaveBeenCalled();
 	});
 
 	test("logs non-OK responses and rejects without parsing the body", async () => {
@@ -1243,15 +1262,17 @@ describe("start", () => {
 		);
 	});
 
-	test("shows error message when the article data request fails", async () => {
+	test("shows error message without reporting to Sentry when the article data request fails", async () => {
 		const location = createLocation("https://smalldevtalk.net/index.html?TestArticle");
 		jest.spyOn(console, "error").mockImplementation(() => {});
+		// Sentry is a third-party SDK that sends events over the network.
+		global.Sentry = { captureException: jest.fn(), getClient: () => ({}) };
 		global.fetch = jest.fn((url) => {
 			if (url === "/src/legacyPages/legacyPagesDisplay.json") {
 				return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
 			}
 			if (url === "/src/articleArchive/articleData.json") {
-				return Promise.reject(new Error("Network unavailable"));
+				return Promise.reject(new TypeError("Failed to fetch"));
 			}
 
 			return Promise.resolve({ ok: true, text: () => Promise.resolve("# Test Article") });
@@ -1260,12 +1281,13 @@ describe("start", () => {
 		await start(location);
 
 		expect(document.getElementById("articleBody").textContent).toContain("We could not reach Small Dev Talk.");
+		expect(global.Sentry.captureException).not.toHaveBeenCalled();
 		expect(console.error).toHaveBeenCalledWith(
 			"ArticleFiller error:",
 			expect.objectContaining({
 				kind: "network",
 				operation: "retrieve article data",
-				message: expect.stringContaining("Network unavailable"),
+				message: expect.stringContaining("Failed to fetch"),
 			}),
 		);
 	});
@@ -1313,7 +1335,7 @@ describe("start", () => {
 		global.Sentry = { captureException: jest.fn(), getClient: () => ({}) };
 		global.fetch = jest.fn((url) => {
 			if (url === "/src/articleArchive/articleData.json") {
-				return Promise.reject(new TypeError("Failed to fetch"));
+				return Promise.resolve({ ok: false, status: 500, statusText: "Internal Server Error" });
 			}
 
 			return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
@@ -1323,7 +1345,7 @@ describe("start", () => {
 
 		expect(global.Sentry.captureException).toHaveBeenCalledTimes(1);
 		expect(console.error).toHaveBeenCalledTimes(1);
-		expect(document.getElementById("articleBody").textContent).toContain("We could not reach Small Dev Talk.");
+		expect(document.getElementById("articleBody").textContent).toContain("could not load this content");
 	});
 
 	test("service worker registration failure does not block rendering", async () => {
