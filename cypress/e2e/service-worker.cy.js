@@ -31,22 +31,15 @@ describe("Service worker", () => {
 		cy.visit(`${origin}/index.html`);
 		cy.window().its("navigator.serviceWorker.controller").should("not.be.null");
 
-		// A changed sw.js is how the browser learns of a new release, including a changed Content-Security-Policy.
-		cy.intercept("GET", "/sw.js", (request) => {
-			request.continue((response) => {
-				response.body = `${response.body}\n// next release`;
-			});
-		});
-
 		cy.window().then((win) => {
 			const controllerChanged = new Promise((resolve) => {
 				win.navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true });
 			});
 
-			return win.navigator.serviceWorker
-				.getRegistration()
-				.then((registration) => registration.update())
-				.then(() => controllerChanged);
+			// A release is a worker script the browser has not seen. A new script URL stands in for a changed sw.js: Chrome
+			// fetches the update of an installed worker outside the proxy that cy.intercept uses, so the test cannot
+			// change that response.
+			return win.navigator.serviceWorker.register("./sw.js?release=next").then(() => controllerChanged);
 		});
 
 		cy.window()

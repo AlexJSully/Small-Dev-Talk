@@ -204,29 +204,36 @@ class LoadError extends Error {
 }
 
 /**
- * What a visitor sees for each failure kind, and the Sentry level of the event. A failed connection and a mistyped
- * article link are not faults of the site, so they report as warnings.
+ * What a visitor sees for each failure kind, the Sentry level of the event, and whether Sentry gets it. A mistyped
+ * article link is not a fault of the site, so it reports as a warning. A request that never completes, such as a
+ * blocked or dropped connection, is a problem on the visitor's side that the site cannot fix, so it stays out of
+ * Sentry.
  */
 const ERROR_DETAILS = {
 	network: {
 		level: "warning",
+		report: false,
 		message: "We could not reach Small Dev Talk. Check your internet connection, then refresh the page.",
 	},
 	http: {
 		level: "error",
+		report: true,
 		message: "Small Dev Talk could not load this content right now. Please try again in a few minutes.",
 	},
 	parse: {
 		level: "error",
+		report: true,
 		message:
 			"This content could not be displayed. Refresh the page, and if the problem continues, report it on the project's GitHub issues.",
 	},
 	missing: {
 		level: "warning",
+		report: true,
 		message: "We could not find that article. Check the link, or go back to the home page.",
 	},
 	unknown: {
 		level: "error",
+		report: true,
 		message: "Something went wrong while loading this page. Refresh the page or try again later.",
 	},
 };
@@ -234,7 +241,7 @@ const ERROR_DETAILS = {
 /**
  * Look up the visitor message and Sentry level of a failure kind.
  * @param {string} [kind] A `LoadError` kind.
- * @returns {{level: string, message: string}} The details of the kind, or of an unknown failure.
+ * @returns {{level: string, report: boolean, message: string}} The details of the kind, or of an unknown failure.
  */
 function errorDetailsFor(kind) {
 	return ERROR_DETAILS[kind] || ERROR_DETAILS.unknown;
@@ -328,11 +335,11 @@ function reportError(error, context = {}) {
 		timestamp: new Date().toISOString(),
 		error: reported,
 	});
-	reportToSentry(reported, {
-		level: errorDetailsFor(kind).level,
-		tags: { operation, kind },
-		extra: { article, url, status, page },
-	});
+	const { level, report } = errorDetailsFor(kind);
+
+	if (report) {
+		reportToSentry(reported, { level, tags: { operation, kind }, extra: { article, url, status, page } });
+	}
 
 	return reported;
 }
