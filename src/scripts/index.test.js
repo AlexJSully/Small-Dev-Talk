@@ -296,13 +296,14 @@ describe("ArticleFiller: displayError", () => {
 	});
 
 	test.each([
-		["http", "error"],
-		["parse", "error"],
-		["missing", "warning"],
-		["unknown", "error"],
-	])("reports a %s failure to Sentry at %s level", (kind, level) => {
+		["http", "error", true],
+		["parse", "error", true],
+		["missing", "warning", true],
+		["unknown", "error", false],
+	])("reports a %s failure to Sentry at %s level", (kind, level, useKind) => {
+		// Sentry is a third-party SDK that sends events over the network.
 		global.Sentry = { captureException: jest.fn(), getClient: () => ({}) };
-		const error = new LoadError("failure", { kind, operation: "test operation" });
+		const error = new LoadError("failure", { kind: useKind ? kind : undefined, operation: "test operation" });
 
 		reportError(error);
 
@@ -1261,15 +1262,17 @@ describe("start", () => {
 		);
 	});
 
-	test("shows error message when the article data request fails", async () => {
+	test("shows error message without reporting to Sentry when the article data request fails", async () => {
 		const location = createLocation("https://smalldevtalk.net/index.html?TestArticle");
 		jest.spyOn(console, "error").mockImplementation(() => {});
+		// Sentry is a third-party SDK that sends events over the network.
+		global.Sentry = { captureException: jest.fn(), getClient: () => ({}) };
 		global.fetch = jest.fn((url) => {
 			if (url === "/src/legacyPages/legacyPagesDisplay.json") {
 				return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
 			}
 			if (url === "/src/articleArchive/articleData.json") {
-				return Promise.reject(new Error("Network unavailable"));
+				return Promise.reject(new TypeError("Failed to fetch"));
 			}
 
 			return Promise.resolve({ ok: true, text: () => Promise.resolve("# Test Article") });
@@ -1278,12 +1281,13 @@ describe("start", () => {
 		await start(location);
 
 		expect(document.getElementById("articleBody").textContent).toContain("We could not reach Small Dev Talk.");
+		expect(global.Sentry.captureException).not.toHaveBeenCalled();
 		expect(console.error).toHaveBeenCalledWith(
 			"ArticleFiller error:",
 			expect.objectContaining({
 				kind: "network",
 				operation: "retrieve article data",
-				message: expect.stringContaining("Network unavailable"),
+				message: expect.stringContaining("Failed to fetch"),
 			}),
 		);
 	});

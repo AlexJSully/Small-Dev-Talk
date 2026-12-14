@@ -204,14 +204,12 @@ class LoadError extends Error {
 }
 
 /**
- * What a visitor sees for each failure kind, the Sentry level of the event, and whether Sentry gets it. A mistyped
- * article link is not a fault of the site, so it reports as a warning. A request that never completes, such as a
- * blocked or dropped connection, is a problem on the visitor's side that the site cannot fix, so it stays out of
+ * What a visitor sees for each failure kind, whether Sentry gets the event, and its Sentry level when reported.
+ * Mistyped article links report as warnings, while incomplete requests are visitor-side failures that stay out of
  * Sentry.
  */
 const ERROR_DETAILS = {
 	network: {
-		level: "warning",
 		report: false,
 		message: "We could not reach Small Dev Talk. Check your internet connection, then refresh the page.",
 	},
@@ -239,12 +237,12 @@ const ERROR_DETAILS = {
 };
 
 /**
- * Look up the visitor message and Sentry level of a failure kind.
+ * Look up the visitor message, whether Sentry gets the event, and its Sentry level for a failure kind.
  * @param {string} [kind] A `LoadError` kind.
- * @returns {{level: string, report: boolean, message: string}} The details of the kind, or of an unknown failure.
+ * @returns {{level?: string, report: boolean, message: string}} The details of the kind, or of an unknown failure.
  */
 function errorDetailsFor(kind) {
-	return ERROR_DETAILS[kind] || ERROR_DETAILS.unknown;
+	return Object.hasOwn(ERROR_DETAILS, kind) ? ERROR_DETAILS[kind] : ERROR_DETAILS.unknown;
 }
 
 /**
@@ -303,12 +301,12 @@ async function fetchResource(url, resource, readBody, { article } = {}) {
 const reportedErrors = new WeakSet();
 
 /**
- * Log an error with its context and report it to Sentry, once per error object.
+ * Log an error with its context and, when its kind is reported, send it to Sentry, once per error object.
  * @param {*} error The failure. A value that is not an Error is wrapped in one.
  * @param {object} [context] Where the failure happened. The error's own operation and article win over these.
  * @param {string} [context.operation] What the page was doing.
  * @param {string} [context.article] The key of the article being loaded.
- * @returns {Error} The error that was logged and reported.
+ * @returns {Error} The error that was logged.
  */
 function reportError(error, context = {}) {
 	const reported = toError(error);

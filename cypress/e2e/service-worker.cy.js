@@ -47,6 +47,7 @@ describe("Service worker", () => {
 			.then((registration) => {
 				expect(registration.waiting).to.be.null;
 				expect(registration.active).not.to.be.null;
+				expect(registration.active.scriptURL).to.equal(`${origin}/sw.js?release=next`);
 			});
 	});
 

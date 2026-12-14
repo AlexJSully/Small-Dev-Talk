@@ -160,4 +160,30 @@ describe("Sentry initialization", () => {
 			expect(win.__consoleErrors.join(" ")).to.contain("Sentry initialization skipped");
 		});
 	});
+
+	it("shows the connection message without sending network failures to Sentry", () => {
+		const envelopeBodies = captureSentryEnvelopes();
+		cy.intercept("GET", "/src/articleArchive/articleData.json", { forceNetworkError: true });
+
+		cy.visit("http://localhost:3000", {
+			onBeforeLoad(win) {
+				win.__consoleErrors = [];
+				const originalConsoleError = win.console.error.bind(win.console);
+				win.console.error = (...args) => {
+					win.__consoleErrors.push(args.join(" "));
+					originalConsoleError(...args);
+				};
+			},
+		});
+
+		cy.get("#articleBody").should("contain", "We could not reach Small Dev Talk.");
+		cy.window()
+			.then((win) => win.Sentry.flush(10000))
+			.then(() => {
+				expect(sentEvents(envelopeBodies)).to.be.empty;
+			});
+		cy.window().should((win) => {
+			expect(win.__consoleErrors.join(" ")).to.contain("ArticleFiller error:");
+		});
+	});
 });
