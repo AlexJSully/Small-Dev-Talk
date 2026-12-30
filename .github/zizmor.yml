@@ -1,5 +1,0 @@
-# All checks green needs `workflow_run`, which zizmor always flags. That workflow never checks out code.
-rules:
-    dangerous-triggers:
-        ignore:
-            - all-checks-green.yaml
